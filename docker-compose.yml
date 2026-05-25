@@ -1,0 +1,310 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: trading
+      POSTGRES_PASSWORD: trading
+      POSTGRES_DB: trading
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks:
+      - redis-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trading"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # --- REDIS NODES (1-6) ---
+  redis-1:
+    image: redis:7.2.12
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./src/backend/redis-conf/redis-1.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-1-data:/data
+    ports:
+      - "6381:6379"
+    networks:
+      - redis-net
+
+  redis-2:
+    image: redis:7.2.12
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./src/backend/redis-conf/redis-2.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-2-data:/data
+    ports:
+      - "6382:6379"
+    networks:
+      - redis-net
+
+  redis-3:
+    image: redis:7.2.12
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./src/backend/redis-conf/redis-3.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-3-data:/data
+    ports:
+      - "6383:6379"
+    networks:
+      - redis-net
+
+  redis-4:
+    image: redis:7.2.12
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./src/backend/redis-conf/redis-4.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-4-data:/data
+    ports:
+      - "6384:6379"
+    networks:
+      - redis-net
+
+  redis-5:
+    image: redis:7.2.12
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./src/backend/redis-conf/redis-5.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-5-data:/data
+    ports:
+      - "6385:6379"
+    networks:
+      - redis-net
+
+  redis-6:
+    image: redis:7.2.12
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./src/backend/redis-conf/redis-6.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-6-data:/data
+    ports:
+      - "6386:6379"
+    networks:
+      - redis-net
+
+  # --- CLUSTER INITIALIZATION ---
+  redis-cluster-init:
+    image: redis:7.2.12
+    networks:
+      - redis-net
+    depends_on:
+      - redis-1
+      - redis-2
+      - redis-3
+      - redis-4
+      - redis-5
+      - redis-6
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        sleep 5
+        PASS=$${REDIS_PASSWORD:-StrongPass123!}
+        state=$$(redis-cli -h redis-1 -p 6379 -a "$$PASS" cluster info 2>/dev/null | grep '^cluster_state' | cut -d: -f2 | tr -d ' \r')
+        known_nodes=$$(redis-cli -h redis-1 -p 6379 -a "$$PASS" cluster info 2>/dev/null | grep '^cluster_known_nodes' | cut -d: -f2 | tr -d ' \r')
+        nodes_dump=$$(redis-cli -h redis-1 -p 6379 -a "$$PASS" cluster nodes 2>/dev/null)
+
+        bad_topology=0
+        if echo "$$nodes_dump" | grep -Eq 'noaddr|:0@0'; then
+          bad_topology=1
+        fi
+        
+        if [ "$$state" = "ok" ] && [ "$$known_nodes" = "6" ] && [ "$$bad_topology" = "0" ]; then
+          echo "Redis cluster is healthy (state=ok, known_nodes=6, topology valid), skipping init."
+        else
+          echo "Cluster is unhealthy (state='$$state', known_nodes='$$known_nodes', bad_topology='$$bad_topology') — resetting and creating..."
+          for host in redis-1 redis-2 redis-3 redis-4 redis-5 redis-6; do
+            redis-cli -h $$host -p 6379 -a "$$PASS" FLUSHALL 2>/dev/null
+            redis-cli -h $$host -p 6379 -a "$$PASS" CLUSTER RESET HARD 2>/dev/null
+          done
+          sleep 2
+          redis-cli --cluster create redis-1:6379 redis-2:6379 redis-3:6379 redis-4:6379 redis-5:6379 redis-6:6379 \
+            --cluster-replicas 1 -a "$$PASS" --cluster-yes
+        fi
+
+  # --- EXPORTERS ---
+  redis-exporter-1:
+    image: oliver006/redis_exporter:v1.62.0
+    environment:
+      - REDIS_ADDR=redis://redis-1:6379
+      - REDIS_PASSWORD=$${REDIS_PASSWORD:-StrongPass123!}
+    networks:
+      - redis-net
+    ports: 
+      - "9121:9121"
+
+  redis-exporter-2:
+    image: oliver006/redis_exporter:v1.62.0
+    environment:
+      - REDIS_ADDR=redis://redis-2:6379
+      - REDIS_PASSWORD=$${REDIS_PASSWORD:-StrongPass123!}
+    networks:
+      - redis-net
+    ports: 
+      - "9122:9121"
+
+  redis-exporter-3:
+    image: oliver006/redis_exporter:v1.62.0
+    environment:
+      - REDIS_ADDR=redis://redis-3:6379
+      - REDIS_PASSWORD=$${REDIS_PASSWORD:-StrongPass123!}
+    networks:
+      - redis-net
+    ports: 
+      - "9123:9121"
+
+  redis-exporter-4:
+    image: oliver006/redis_exporter:v1.62.0
+    environment:
+      - REDIS_ADDR=redis://redis-4:6379
+      - REDIS_PASSWORD=$${REDIS_PASSWORD:-StrongPass123!}
+    networks:
+      - redis-net
+    ports: 
+      - "9124:9121"
+
+  redis-exporter-5:
+    image: oliver006/redis_exporter:v1.62.0
+    environment:
+      - REDIS_ADDR=redis://redis-5:6379
+      - REDIS_PASSWORD=$${REDIS_PASSWORD:-StrongPass123!}
+    networks:
+      - redis-net
+    ports: 
+      - "9125:9121"
+
+  redis-exporter-6:
+    image: oliver006/redis_exporter:v1.62.0
+    environment:
+      - REDIS_ADDR=redis://redis-6:6379
+      - REDIS_PASSWORD=$${REDIS_PASSWORD:-StrongPass123!}
+    networks:
+      - redis-net
+    ports: 
+      - "9126:9121"
+
+  # --- BACKEND SERVICES ---
+  ingress:
+    build:
+      context: .
+      dockerfile: src/backend/ingress/Dockerfile
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+      - REDIS_NODES=redis-1:6379,redis-2:6379,redis-3:6379,redis-4:6379,redis-5:6379,redis-6:6379
+    ports:
+      - "8000:8000"
+    networks:
+      - redis-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-cluster-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  consumer:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.consumer
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+      - REDIS_NODES=redis-1:6379,redis-2:6379,redis-3:6379,redis-4:6379,redis-5:6379,redis-6:6379
+      - DATABASE_URL=postgresql://trading:trading@postgres:5432/trading
+      - TRADER_PRIMARY_URL=http://trader-1:8001
+      - TRADER_BACKUP_URL=http://trader-2:8001
+    networks:
+      - redis-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-cluster-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # --- TRADER NODES (Основной и Запасной) ---
+  trader-1:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.trader
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+      - DATABASE_URL=postgresql://trading:trading@postgres:5432/trading
+      - TRADER_ROLE=primary
+      - TRADER_PRIMARY_URL=http://trader-1:8001
+    ports:
+      - "8001:8001"
+    networks:
+      - redis-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  trader-2:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.trader
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+      - DATABASE_URL=postgresql://trading:trading@postgres:5432/trading
+      - TRADER_ROLE=standby
+      - TRADER_PRIMARY_URL=http://trader-1:8001
+    ports:
+      - "8002:8001"
+    networks:
+      - redis-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  support-bot:
+    build:
+      context: ./src/backend/support_bot
+      dockerfile: Dockerfile
+    environment:
+      - SUPPORT_BOT_TOKEN=${SUPPORT_BOT_TOKEN}
+      - SUPPORT_MANAGER_CHAT_ID=${SUPPORT_MANAGER_CHAT_ID}
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./dist:/usr/share/nginx/html:ro
+    networks:
+      - redis-net
+    depends_on:
+      - ingress
+      - trader-1
+      - trader-2
+    restart: unless-stopped
+
+networks:
+  redis-net:
+    external: true
+
+volumes:
+  redis-1-data:
+  redis-2-data:
+  redis-3-data:
+  redis-4-data:
+  redis-5-data:
+  redis-6-data:
+  pg-data:

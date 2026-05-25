@@ -1,0 +1,5 @@
+ALTER TABLE trading_settings
+ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'copy';
+
+ALTER TABLE trading_settings
+ADD COLUMN IF NOT EXISTS default_mode TEXT NOT NULL DEFAULT 'copy';
